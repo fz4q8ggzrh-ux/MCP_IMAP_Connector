@@ -1,7 +1,7 @@
 {
   "name": "mail-mcp",
-  "version": "0.1.0",
-  "description": "Local MCP server for reading mail over IMAP and sending over SMTP (iCloud defaults)",
+  "version": "0.2.0",
+  "description": "Local MCP server for reading mail over IMAP and sending over SMTP, with iCloud and Gmail presets and multiple accounts",
   "type": "module",
   "bin": {
     "mail-mcp": "dist/index.js"

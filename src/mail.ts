@@ -5,20 +5,69 @@ import { simpleParser, type ParsedMail, type AddressObject } from "mailparser";
 import nodemailer from "nodemailer";
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import type Mail from "nodemailer/lib/mailer/index.js";
-import { disallowedRecipients, type MailConfig } from "./config.js";
+import { disallowedRecipients, type AccountConfig } from "./config.js";
+
+/** Provider-independent folder names, resolved through IMAP SPECIAL-USE (RFC 6154). */
+const FOLDER_ALIASES: Record<string, string[]> = {
+  sent: ["\\Sent"],
+  drafts: ["\\Drafts"],
+  trash: ["\\Trash"],
+  junk: ["\\Junk"],
+  spam: ["\\Junk"],
+  // Gmail has no \Archive: moving to All Mail removes the Inbox label, which is Gmail's "archive".
+  archive: ["\\Archive", "\\All"],
+  all: ["\\All"],
+};
+
+const FALLBACK_NAMES: Record<string, string[]> = {
+  "\\Sent": ["Sent Messages", "Sent", "Sent Items", "[Gmail]/Sent Mail"],
+  "\\Drafts": ["Drafts", "[Gmail]/Drafts"],
+};
+
+export interface SearchParams {
+  folder: string;
+  from?: string;
+  to?: string;
+  subject?: string;
+  text?: string;
+  since?: string;
+  before?: string;
+  unseen?: boolean;
+  flagged?: boolean;
+  gmailQuery?: string;
+  limit: number;
+}
+
+export interface ComposeParams {
+  to?: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject?: string;
+  text?: string;
+  html?: string;
+  attachments?: string[];
+  replyTo?: { folder: string; uid: number };
+}
 
 export class MailClient {
-  constructor(private readonly config: MailConfig) {}
+  constructor(
+    readonly account: AccountConfig,
+    private readonly downloadDir: string,
+  ) {}
+
+  get name() {
+    return this.account.name;
+  }
 
   /** Opens a fresh IMAP connection for one operation and always logs out afterwards. */
   private async withImap<T>(fn: (client: ImapFlow) => Promise<T>): Promise<T> {
     const client = new ImapFlow({
-      host: this.config.imap.host,
-      port: this.config.imap.port,
-      secure: this.config.imap.secure,
-      auth: { user: this.config.imapUser, pass: this.config.password },
+      host: this.account.imap.host,
+      port: this.account.imap.port,
+      secure: this.account.imap.secure,
+      auth: { user: this.account.imapUser, pass: this.account.password },
       logger: false,
-      tls: { rejectUnauthorized: this.config.tlsRejectUnauthorized },
+      tls: { rejectUnauthorized: this.account.tlsRejectUnauthorized },
     });
     await client.connect();
     try {
@@ -28,11 +77,34 @@ export class MailClient {
     }
   }
 
-  private async withFolder<T>(folder: string, readOnly: boolean, fn: (client: ImapFlow) => Promise<T>): Promise<T> {
+  /** Maps "INBOX", an exact path, or an alias like "sent"/"trash"/"archive" to a real folder path. */
+  private async resolveFolder(client: ImapFlow, folder: string, folders?: ListResponse[]): Promise<string> {
+    if (folder.toUpperCase() === "INBOX") return "INBOX";
+    const all = folders ?? (await client.list());
+    if (all.some((f) => f.path === folder)) return folder;
+    const uses = FOLDER_ALIASES[folder.toLowerCase()];
+    for (const use of uses ?? []) {
+      const hit = all.find((f) => f.specialUse === use) ?? all.find((f) => FALLBACK_NAMES[use]?.includes(f.path));
+      if (hit) return hit.path;
+    }
+    const insensitive = all.find((f) => f.path.toLowerCase() === folder.toLowerCase());
+    if (insensitive) return insensitive.path;
+    throw new Error(
+      `Folder "${folder}" not found in account "${this.name}". Available: ${all.map((f) => f.path).join(", ")}` +
+        (uses ? "" : `. Aliases: ${Object.keys(FOLDER_ALIASES).join(", ")}`),
+    );
+  }
+
+  private async specialFolder(client: ImapFlow, alias: "sent" | "drafts", override?: string): Promise<string> {
+    return override ?? this.resolveFolder(client, alias);
+  }
+
+  private async withFolder<T>(folder: string, readOnly: boolean, fn: (client: ImapFlow, path: string) => Promise<T>): Promise<T> {
     return this.withImap(async (client) => {
-      const lock = await client.getMailboxLock(folder, { readOnly });
+      const path = await this.resolveFolder(client, folder);
+      const lock = await client.getMailboxLock(path, { readOnly });
       try {
-        return await fn(client);
+        return await fn(client, path);
       } finally {
         lock.release();
       }
@@ -51,19 +123,11 @@ export class MailClient {
     });
   }
 
-  async search(params: {
-    folder: string;
-    from?: string;
-    to?: string;
-    subject?: string;
-    text?: string;
-    since?: string;
-    before?: string;
-    unseen?: boolean;
-    flagged?: boolean;
-    limit: number;
-  }) {
-    return this.withFolder(params.folder, true, async (client) => {
+  async search(params: SearchParams) {
+    if (params.gmailQuery && this.account.provider !== "gmail") {
+      throw new Error(`gmailQuery only works on Gmail accounts; "${this.name}" is ${this.account.provider}`);
+    }
+    return this.withFolder(params.folder, true, async (client, path) => {
       const query: SearchObject = {};
       if (params.from) query.from = params.from;
       if (params.to) query.to = params.to;
@@ -73,40 +137,41 @@ export class MailClient {
       if (params.before) query.before = new Date(params.before);
       if (params.unseen !== undefined) query.seen = !params.unseen;
       if (params.flagged !== undefined) query.flagged = params.flagged;
+      if (params.gmailQuery) query.gmraw = params.gmailQuery;
       if (Object.keys(query).length === 0) query.all = true;
 
       const found = (await client.search(query, { uid: true })) || [];
       const uids = found.sort((a, b) => b - a).slice(0, params.limit);
-      if (uids.length === 0) return { folder: params.folder, total: 0, messages: [] };
-
       const messages: ReturnType<typeof summarize>[] = [];
-      for await (const msg of client.fetch(uids, { uid: true, envelope: true, flags: true, size: true, internalDate: true }, { uid: true })) {
-        messages.push(summarize(msg));
+      if (uids.length) {
+        for await (const msg of client.fetch(uids, { uid: true, envelope: true, flags: true, size: true, internalDate: true }, { uid: true })) {
+          messages.push(summarize(msg));
+        }
+        messages.sort((a, b) => b.uid - a.uid);
       }
-      messages.sort((a, b) => b.uid - a.uid);
-      return { folder: params.folder, total: found.length, messages };
+      return { account: this.name, folder: path, total: found.length, messages };
     });
   }
 
   private async fetchParsed(client: ImapFlow, uid: number): Promise<{ parsed: ParsedMail; flags: string[] }> {
     // imapflow fetches BODY.PEEK[], so reading does not mark the message as seen.
     const msg = await client.fetchOne(String(uid), { uid: true, source: true, flags: true }, { uid: true });
-    if (!msg || !msg.source) throw new Error(`Message UID ${uid} not found`);
+    if (!msg || !msg.source) throw new Error(`Message UID ${uid} not found in account "${this.name}"`);
     return { parsed: await simpleParser(msg.source), flags: [...(msg.flags ?? [])] };
   }
 
   async read(params: { folder: string; uid: number; markAsRead: boolean; maxChars: number }) {
-    const result = await this.withFolder(params.folder, !params.markAsRead, async (client) => {
-      const { parsed, flags } = await this.fetchParsed(client, params.uid);
+    const { parsed, flags, path } = await this.withFolder(params.folder, !params.markAsRead, async (client, path) => {
+      const res = await this.fetchParsed(client, params.uid);
       if (params.markAsRead) await client.messageFlagsAdd(String(params.uid), ["\\Seen"], { uid: true });
-      return { parsed, flags };
+      return { ...res, path };
     });
-    const { parsed, flags } = result;
     let body = parsed.text?.trim() || (parsed.html ? htmlToText(parsed.html) : "");
     const truncated = body.length > params.maxChars;
     if (truncated) body = body.slice(0, params.maxChars);
     return {
-      folder: params.folder,
+      account: this.name,
+      folder: path,
       uid: params.uid,
       messageId: parsed.messageId ?? null,
       date: parsed.date?.toISOString() ?? null,
@@ -131,9 +196,9 @@ export class MailClient {
     const parsed = await this.withFolder(params.folder, true, async (client) => (await this.fetchParsed(client, params.uid)).parsed);
     const att = parsed.attachments[params.index];
     if (!att) throw new Error(`Message UID ${params.uid} has no attachment at index ${params.index}`);
-    await mkdir(this.config.downloadDir, { recursive: true });
+    await mkdir(this.downloadDir, { recursive: true });
     const safeName = basename(att.filename || `attachment-${params.index}`).replace(/[^\w.\- ]+/g, "_") || "attachment";
-    const path = join(this.config.downloadDir, `${params.uid}-${safeName}`);
+    const path = join(this.downloadDir, `${this.name}-${params.uid}-${safeName}`);
     await writeFile(path, att.content);
     const isText = /^text\/|json|xml|csv/.test(att.contentType) && att.size <= 200_000;
     return {
@@ -147,7 +212,7 @@ export class MailClient {
 
   async setFlags(params: { folder: string; uids: number[]; seen?: boolean; flagged?: boolean }) {
     this.assertWritable();
-    return this.withFolder(params.folder, false, async (client) => {
+    return this.withFolder(params.folder, false, async (client, path) => {
       const range = params.uids.join(",");
       const ops: Array<[boolean | undefined, string]> = [
         [params.seen, "\\Seen"],
@@ -157,32 +222,29 @@ export class MailClient {
         if (value === true) await client.messageFlagsAdd(range, [flag], { uid: true });
         if (value === false) await client.messageFlagsRemove(range, [flag], { uid: true });
       }
-      return { folder: params.folder, uids: params.uids, updated: true };
+      return { account: this.name, folder: path, uids: params.uids, updated: true };
     });
   }
 
   async move(params: { folder: string; uids: number[]; destination: string }) {
     this.assertWritable();
-    return this.withFolder(params.folder, false, async (client) => {
-      const res = await client.messageMove(params.uids.join(","), params.destination, { uid: true });
-      return { from: params.folder, to: params.destination, moved: params.uids.length, uidMap: res ? Object.fromEntries(res.uidMap ?? []) : {} };
+    return this.withFolder(params.folder, false, async (client, path) => {
+      const destination = await this.resolveFolder(client, params.destination);
+      if (destination === path) throw new Error(`Messages are already in "${path}"`);
+      const res = await client.messageMove(params.uids.join(","), destination, { uid: true });
+      return {
+        account: this.name,
+        from: path,
+        to: destination,
+        moved: params.uids.length,
+        uidMap: res && res.uidMap ? Object.fromEntries(res.uidMap) : {},
+      };
     });
-  }
-
-  private async findSpecialFolder(client: ImapFlow, use: "\\Sent" | "\\Drafts", override?: string): Promise<string> {
-    if (override) return override;
-    const folders = await client.list();
-    const hit = folders.find((f) => f.specialUse === use);
-    if (hit) return hit.path;
-    const names = use === "\\Sent" ? ["Sent Messages", "Sent", "Sent Items"] : ["Drafts"];
-    const byName = folders.find((f) => names.includes(f.path));
-    if (byName) return byName.path;
-    throw new Error(`Could not find the ${use} folder; set MAIL_${use === "\\Sent" ? "SENT" : "DRAFTS"}_FOLDER`);
   }
 
   private async buildMessage(params: ComposeParams): Promise<Mail.Options> {
     const message: Mail.Options = {
-      from: this.config.from,
+      from: this.account.from,
       to: params.to,
       cc: params.cc,
       bcc: params.bcc,
@@ -203,11 +265,14 @@ export class MailClient {
         message.subject = /^re:/i.test(s) ? s : `Re: ${s}`;
       }
       if (!params.to?.length) {
-        const replyTarget = original.replyTo ?? original.from;
-        message.to = addrText(replyTarget) ?? undefined;
+        message.to = addrText(original.replyTo ?? original.from) ?? undefined;
       }
     }
-    for (const p of params.attachments ?? []) await readFile(p).catch(() => { throw new Error(`Attachment not readable: ${p}`); });
+    for (const p of params.attachments ?? []) {
+      await readFile(p).catch(() => {
+        throw new Error(`Attachment not readable: ${p}`);
+      });
+    }
     return message;
   }
 
@@ -216,33 +281,39 @@ export class MailClient {
     const message = await this.buildMessage(params);
     const recipients = [message.to, message.cc, message.bcc].flatMap(listOf);
     if (recipients.length === 0) throw new Error("No recipients");
-    const blocked = disallowedRecipients(this.config, recipients);
-    if (blocked.length) throw new Error(`Recipients not allowed by MAIL_ALLOWED_RECIPIENTS: ${blocked.join(", ")}`);
+    const blocked = disallowedRecipients(this.account.allowedRecipients, recipients);
+    if (blocked.length) throw new Error(`Recipients not allowed for account "${this.name}": ${blocked.join(", ")}`);
 
     const transport = nodemailer.createTransport({
-      host: this.config.smtp.host,
-      port: this.config.smtp.port,
-      secure: this.config.smtp.secure,
-      requireTLS: !this.config.smtp.secure,
-      auth: { user: this.config.user, pass: this.config.password },
-      tls: { rejectUnauthorized: this.config.tlsRejectUnauthorized },
+      host: this.account.smtp.host,
+      port: this.account.smtp.port,
+      secure: this.account.smtp.secure,
+      requireTLS: !this.account.smtp.secure,
+      auth: { user: this.account.user, pass: this.account.password },
+      tls: { rejectUnauthorized: this.account.tlsRejectUnauthorized },
     });
     const raw = await new MailComposer({ ...message }).compile().build();
-    const info = await transport.sendMail({ envelope: { from: this.config.user, to: recipients }, raw });
-    transport.close();
+    let info;
+    try {
+      info = await transport.sendMail({ envelope: { from: this.account.user, to: recipients }, raw });
+    } finally {
+      transport.close();
+    }
 
-    let savedTo: string | null = null;
-    let saveError: string | null = null;
-    if (params.saveToSent) {
+    let savedToSent: string | null = null;
+    let saveToSentError: string | null = null;
+    if (params.saveToSent && this.account.saveSentCopy) {
       try {
-        savedTo = await this.withImap(async (client) => {
-          const sent = await this.findSpecialFolder(client, "\\Sent", this.config.sentFolder);
+        savedToSent = await this.withImap(async (client) => {
+          const sent = await this.specialFolder(client, "sent", this.account.sentFolder);
           await client.append(sent, raw, ["\\Seen"]);
           return sent;
         });
       } catch (err) {
-        saveError = (err as Error).message;
+        saveToSentError = (err as Error).message;
       }
+    } else if (!this.account.saveSentCopy) {
+      savedToSent = `(stored by ${this.account.provider === "gmail" ? "Gmail" : "the server"} automatically)`;
     }
     if (params.replyTo) {
       await this.withFolder(params.replyTo.folder, false, (client) =>
@@ -250,13 +321,15 @@ export class MailClient {
       ).catch(() => undefined);
     }
     return {
+      account: this.name,
       sent: true,
+      from: this.account.from,
       messageId: info.messageId,
       accepted: info.accepted,
       rejected: info.rejected,
       subject: message.subject,
-      savedToSent: savedTo,
-      saveToSentError: saveError,
+      savedToSent,
+      saveToSentError,
     };
   }
 
@@ -265,26 +338,15 @@ export class MailClient {
     const message = await this.buildMessage(params);
     const raw = await new MailComposer({ ...message }).compile().build();
     return this.withImap(async (client) => {
-      const drafts = await this.findSpecialFolder(client, "\\Drafts", this.config.draftsFolder);
+      const drafts = await this.specialFolder(client, "drafts", this.account.draftsFolder);
       const res = await client.append(drafts, raw, ["\\Draft", "\\Seen"]);
-      return { savedTo: drafts, uid: res ? res.uid ?? null : null, subject: message.subject };
+      return { account: this.name, savedTo: drafts, uid: res ? res.uid ?? null : null, subject: message.subject };
     });
   }
 
   private assertWritable() {
-    if (this.config.readOnly) throw new Error("mail-mcp is in read-only mode (MAIL_READ_ONLY=1)");
+    if (this.account.readOnly) throw new Error(`Account "${this.name}" is read-only`);
   }
-}
-
-export interface ComposeParams {
-  to?: string[];
-  cc?: string[];
-  bcc?: string[];
-  subject?: string;
-  text?: string;
-  html?: string;
-  attachments?: string[];
-  replyTo?: { folder: string; uid: number };
 }
 
 function listOf(v: unknown): string[] {

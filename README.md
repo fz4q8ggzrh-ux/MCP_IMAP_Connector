@@ -1,23 +1,52 @@
 # mail-mcp
 
-Server MCP locale che collega Claude (Desktop o Code) alla tua casella email:
-legge con **IMAP** e invia con **SMTP**. I valori predefiniti sono per **iCloud Mail**,
-ma funziona con qualsiasi provider IMAP/SMTP.
+Server MCP locale che collega Claude (Desktop o Code) alle tue caselle email:
+legge con **IMAP** e invia con **SMTP**. Gestisce **più account insieme**, con
+impostazioni pronte per **iCloud** e **Gmail**; qualsiasi altro provider IMAP/SMTP
+si configura a mano.
 
-Gira sul tuo Mac: le credenziali restano nel Portachiavi e nessuna porta viene esposta.
+Gira sul tuo Mac: le password restano nel Portachiavi e nessuna porta viene esposta.
 
 ## Strumenti
 
+Ogni strumento ha un parametro `account` (`"icloud"`, `"gmail"`, ...). Le ricerche e
+l'elenco cartelle, se non indichi l'account, coprono **tutti** gli account; le azioni su
+un messaggio e l'invio richiedono sempre l'account (con più account configurati).
+
 | Strumento | Cosa fa |
 |---|---|
-| `list_folders` | Elenca le cartelle con messaggi totali e non letti |
-| `search_messages` | Cerca per mittente, destinatario, oggetto, testo, date, non letti, contrassegnati (dal più recente) |
-| `read_message` | Legge un messaggio: intestazioni, testo, elenco allegati. **Non** lo segna come letto (a meno di `markAsRead`) |
+| `list_accounts` | Elenca gli account configurati |
+| `list_folders` | Cartelle con messaggi totali e non letti |
+| `search_messages` | Cerca per mittente, destinatario, oggetto, testo, date, non letti, contrassegnati (dal più recente). Su Gmail accetta anche `gmailQuery` con la sintassi di ricerca di Gmail (`has:attachment`, `label:fatture`, `newer_than:7d`, `category:primary`, ...) |
+| `read_message` | Intestazioni, testo, elenco allegati. **Non** segna come letto (a meno di `markAsRead`) |
 | `save_attachment` | Salva un allegato in `~/Downloads/mail-mcp` (i piccoli allegati di testo sono restituiti anche inline) |
-| `set_flags` | Segna come letto/non letto, contrassegnato/non contrassegnato |
-| `move_messages` | Sposta messaggi in un'altra cartella (Archivio, Cestino, ...) |
-| `send_email` | Invia via SMTP (STARTTLS obbligatorio), con allegati, risposte nel thread (`In-Reply-To`/`References`), e salva una copia in "Sent Messages" |
-| `save_draft` | Salva una bozza in "Drafts" senza inviarla, da rivedere in Mail |
+| `set_flags` | Letto/non letto, contrassegnato/non contrassegnato |
+| `move_messages` | Sposta in un'altra cartella dello stesso account |
+| `send_email` | Invia via SMTP (STARTTLS obbligatorio), con allegati e risposte nel thread (`In-Reply-To`/`References`) |
+| `save_draft` | Salva una bozza senza inviarla, da rivedere in Mail o in Gmail |
+
+### Nomi di cartella comuni
+
+iCloud e Gmail chiamano le cartelle in modo diverso (`Sent Messages` contro
+`[Gmail]/Posta inviata`). Ovunque si indichi una cartella si possono usare questi alias,
+risolti tramite le cartelle speciali IMAP (SPECIAL-USE):
+
+| Alias | iCloud | Gmail |
+|---|---|---|
+| `sent` | Sent Messages | [Gmail]/Sent Mail (o il nome localizzato) |
+| `drafts` | Drafts | [Gmail]/Drafts |
+| `trash` | Deleted Messages | [Gmail]/Trash |
+| `junk` / `spam` | Junk | [Gmail]/Spam |
+| `archive` | Archive | [Gmail]/All Mail (= archiviare in Gmail) |
+
+### Differenze gestite tra provider
+
+- **Copia in Inviati:** iCloud non la salva da solo, quindi il server la aggiunge via IMAP.
+  Gmail invece la salva automaticamente: il server non la aggiunge, così non ci sono doppioni.
+- **Archiviare** su Gmail significa spostare il messaggio in "Tutti i messaggi"
+  (toglie l'etichetta Posta in arrivo): l'alias `archive` fa esattamente questo.
+- **Etichette Gmail:** via IMAP le etichette appaiono come cartelle; per cercarle usa
+  `gmailQuery: "label:nome"`.
 
 ## Installazione
 
@@ -30,26 +59,46 @@ npm install
 npm run build
 ```
 
-### 1. Password specifica per l'app (iCloud)
+### 1. Password per le app
 
-iCloud non accetta la password dell'Apple Account per IMAP/SMTP.
+Né iCloud né Gmail accettano la password normale per IMAP/SMTP.
 
-1. Vai su <https://account.apple.com> → **Accesso e sicurezza** → **Password specifiche per le app**.
-2. Creane una (es. "mail-mcp") e copiala.
+- **iCloud:** <https://account.apple.com> → **Accesso e sicurezza** → **Password specifiche per le app** → crea "mail-mcp".
+- **Gmail:** serve la **verifica in due passaggi** attiva. Poi
+  <https://myaccount.google.com/apppasswords> → crea "mail-mcp" → copia le 16 lettere
+  (senza spazi). Gli account Google Workspace possono avere le password per le app
+  disattivate dall'amministratore.
 
-### 2. Salvala nel Portachiavi
+### 2. Salvale nel Portachiavi
+
+Una voce per account, con servizio `mail-mcp` e come account l'indirizzo email:
 
 ```sh
 security add-generic-password -s mail-mcp -a nome@icloud.com -w
+security add-generic-password -s mail-mcp -a nome@gmail.com -w
 ```
 
-Il comando chiede la password: incolla quella dell'app. Il server la legge da solo
-dal Portachiavi (servizio `mail-mcp`, account = `MAIL_USER`).
-In alternativa puoi passare `MAIL_PASSWORD` come variabile d'ambiente.
+Ogni comando chiede la password: incolla quella per le app.
 
-### 3. Collegalo a Claude
+### 3. File di configurazione
 
-**Claude Desktop** — modifica `~/Library/Application Support/Claude/claude_desktop_config.json`
+Crea `~/.config/mail-mcp/config.json`:
+
+```json
+{
+  "accounts": [
+    { "name": "icloud", "user": "nome@icloud.com", "from": "Nome Cognome <nome@icloud.com>" },
+    { "name": "gmail",  "user": "nome@gmail.com",  "from": "Nome Cognome <nome@gmail.com>" }
+  ]
+}
+```
+
+Il provider viene riconosciuto dal dominio (`icloud.com`, `me.com`, `mac.com`, `gmail.com`).
+Per un alias o un dominio personalizzato indica `"provider": "icloud"` o `"provider": "gmail"`.
+
+### 4. Collegalo a Claude
+
+**Claude Desktop**: modifica `~/Library/Application Support/Claude/claude_desktop_config.json`
 (Impostazioni → Sviluppatore → Modifica configurazione):
 
 ```json
@@ -57,50 +106,68 @@ In alternativa puoi passare `MAIL_PASSWORD` come variabile d'ambiente.
   "mcpServers": {
     "mail": {
       "command": "/opt/homebrew/bin/node",
-      "args": ["/Users/TUO_UTENTE/mail-mcp/dist/index.js"],
-      "env": {
-        "MAIL_USER": "nome@icloud.com"
-      }
+      "args": ["/Users/TUO_UTENTE/mail-mcp/dist/index.js"]
     }
   }
 }
 ```
 
-Usa il percorso completo di `node` (`which node`): Claude Desktop non legge il PATH della shell.
-Poi riavvia Claude Desktop.
+Usa il percorso completo di `node` (`which node`): Claude Desktop non legge il PATH della
+shell. Poi riavvia Claude Desktop.
 
 **Claude Code**:
 
 ```sh
-claude mcp add mail --scope user -e MAIL_USER=nome@icloud.com -- node ~/mail-mcp/dist/index.js
+claude mcp add mail --scope user -- node ~/mail-mcp/dist/index.js
 ```
 
-## Configurazione
+Prova chiedendo: *"Quali email non lette ho su iCloud e su Gmail?"*
 
-| Variabile | Predefinito | Note |
+## Configurazione completa
+
+Campi di ogni account in `config.json`:
+
+| Campo | Predefinito | Note |
 |---|---|---|
-| `MAIL_USER` | — (obbligatoria) | Indirizzo iCloud completo; usato per SMTP e Portachiavi |
-| `MAIL_PASSWORD` | dal Portachiavi | Password specifica per l'app |
-| `MAIL_KEYCHAIN_SERVICE` | `mail-mcp` | Nome del servizio nel Portachiavi |
-| `MAIL_IMAP_USER` | `MAIL_USER` | Se iCloud rifiuta l'indirizzo completo, prova solo la parte prima della `@` |
-| `MAIL_FROM` | `MAIL_USER` | Mittente, es. `"Nome Cognome <alias@icloud.com>"` o un dominio personalizzato |
-| `MAIL_IMAP_HOST` / `MAIL_IMAP_PORT` | `imap.mail.me.com` / `993` | TLS sempre, tranne sulla porta 143 |
-| `MAIL_SMTP_HOST` / `MAIL_SMTP_PORT` | `smtp.mail.me.com` / `587` | 587 = STARTTLS obbligatorio, 465 = TLS diretto |
-| `MAIL_SENT_FOLDER` / `MAIL_DRAFTS_FOLDER` | rilevate automaticamente | Su iCloud: `Sent Messages` e `Drafts` |
-| `MAIL_READ_ONLY` | `0` | `1` = espone solo gli strumenti di lettura |
-| `MAIL_ALLOWED_RECIPIENTS` | vuoto (tutti) | Lista separata da virgole di indirizzi o domini (`boss@work.com,@famiglia.it`) |
-| `MAIL_DOWNLOAD_DIR` | `~/Downloads/mail-mcp` | Dove salvare gli allegati |
+| `user` | — (obbligatorio) | Indirizzo completo; usato per SMTP e Portachiavi |
+| `name` | il provider (`icloud`, `gmail`) | Nome dell'account negli strumenti; obbligatorio se hai due account dello stesso provider |
+| `provider` | dal dominio | `icloud`, `gmail` o `custom` |
+| `from` | `user` | Mittente visualizzato, es. `"Nome <alias@icloud.com>"`. Su Gmail un indirizzo diverso funziona solo se è configurato in Gmail come "Invia messaggio come", altrimenti Gmail lo sostituisce con il tuo |
+| `imapUser` | `user` | iCloud: se rifiuta l'indirizzo completo, prova solo la parte prima della `@` |
+| `imap` / `smtp` | preset del provider | `{ "host": "...", "port": 993, "secure": true }`; obbligatori con `custom` |
+| `saveSentCopy` | `true` (iCloud, custom), `false` (Gmail) | Aggiunge una copia in Inviati dopo l'invio |
+| `sentFolder` / `draftsFolder` | rilevate | Solo se il rilevamento automatico non funziona |
+| `readOnly` | `false` | Solo lettura per questo account |
+| `allowedRecipients` | tutti | Indirizzi o domini ammessi, es. `["boss@work.com", "@famiglia.it"]` |
+| `keychainService` | `mail-mcp` | Servizio del Portachiavi da cui leggere la password |
+
+Al livello principale del file: `downloadDir`, `readOnly` e `allowedRecipients`
+(valgono per tutti gli account).
+
+Variabili d'ambiente (utili per test o per chi non vuole il file):
+
+| Variabile | Uso |
+|---|---|
+| `MAIL_CONFIG` | Percorso alternativo del file di configurazione |
+| `MAIL_ACCOUNTS` | La lista degli account come JSON, al posto del file |
+| `MAIL_PASSWORD_<NOME>` | Password dell'account `<nome>` (es. `MAIL_PASSWORD_GMAIL`), al posto del Portachiavi |
+| `MAIL_USER`, `MAIL_PASSWORD`, `MAIL_PROVIDER`, ... | Configurazione di un solo account, compatibile con la v0.1 |
+| `MAIL_READ_ONLY=1` | Tutti gli account in sola lettura |
+| `MAIL_ALLOWED_RECIPIENTS` | Allow-list globale, separata da virgole |
+| `MAIL_DOWNLOAD_DIR` | Cartella per gli allegati |
 
 ## Sicurezza
 
 - Claude chiede conferma prima di ogni chiamata a uno strumento (salvo che tu l'abbia
   autorizzato in modo permanente): per `send_email` lascia la conferma attiva.
 - `send_email` è marcato come distruttivo e la sua descrizione chiede a Claude di mostrarti
-  destinatari, oggetto e testo prima dell'invio. Per la massima prudenza usa `save_draft`
-  e invia tu da Mail.
+  account mittente, destinatari, oggetto e testo prima dell'invio. Per la massima prudenza
+  usa `save_draft` e invia tu.
+- L'invio richiede sempre di indicare l'account: Claude non può scegliere da solo da quale
+  indirizzo scrivere.
 - Il contenuto delle email è testo esterno: una mail può contenere istruzioni rivolte
-  all'assistente. Valuta `MAIL_READ_ONLY=1` o `MAIL_ALLOWED_RECIPIENTS` se colleghi
-  caselle che ricevono molta posta sconosciuta.
+  all'assistente. Valuta `readOnly` o `allowedRecipients` per le caselle che ricevono molta
+  posta sconosciuta.
 - Ogni operazione apre una connessione IMAP e la chiude: nessuna sessione resta aperta.
 
 ## Test
@@ -109,9 +176,12 @@ claude mcp add mail --scope user -e MAIL_USER=nome@icloud.com -- node ~/mail-mcp
 npm test   # test unitari
 ```
 
-Il test end-to-end usa un vero server IMAP (es. Dovecot locale con le cartelle
-`Sent Messages`, `Drafts`, `Archive`) e un server SMTP di prova con STARTTLS:
+Il test end-to-end usa due server IMAP Dovecot locali (porta 1993 con le cartelle di
+iCloud, porta 1994 con quelle di Gmail, entrambi con TLS) e due server SMTP di prova con
+STARTTLS avviati dal test stesso:
 
 ```sh
-MAIL_E2E_IMAP_PORT=1993 MAIL_E2E_USER=tester@icloud.com MAIL_E2E_PASSWORD=secret npm test
+MAIL_E2E=1 npm test
 ```
+
+Credenziali e cartelle attese sono descritte in cima a `test/e2e.test.mjs`.
