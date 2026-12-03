@@ -104,6 +104,8 @@ else
     break
   done
   if [ -d "$APP_DIR/.git" ]; then
+    # Older versions of this script ran "npm install", which can rewrite the lock file and block the update.
+    git -C "$APP_DIR" checkout --quiet -- package-lock.json 2>/dev/null || true
     git -C "$APP_DIR" pull --ff-only --quiet || warn "$(t "Could not update the existing copy; using it as is." "Non riesco ad aggiornare la copia esistente; uso quella.")"
   elif [ -e "$APP_DIR" ] && [ -n "$(ls -A "$APP_DIR" 2>/dev/null)" ]; then
     die "$(t "$APP_DIR exists and is not empty." "$APP_DIR esiste e non è vuota.")"
@@ -111,7 +113,7 @@ else
     git clone --quiet "$REPO_URL" "$APP_DIR"
   fi
 fi
-(cd "$APP_DIR" && npm install --no-fund --no-audit --no-update-notifier --loglevel=error && npm run build --silent --no-update-notifier)
+(cd "$APP_DIR" && npm ci --no-fund --no-audit --no-update-notifier --loglevel=error && npm run build --silent --no-update-notifier)
 SERVER="$APP_DIR/dist/index.js"
 [ -f "$SERVER" ] || die "$(t "Build failed." "Compilazione non riuscita.")"
 ok "$(t "Built in" "Compilato in") $APP_DIR"
