@@ -15,7 +15,6 @@
   "engines": {
     "node": ">=20"
   },
-  "private": true,
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "imapflow": "^2.12.2",
@@ -29,5 +28,16 @@
     "@types/nodemailer": "^8.0.2",
     "smtp-server": "^3.21.9",
     "typescript": "^7.0.2"
-  }
+  },
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude",
+    "imap",
+    "smtp",
+    "icloud",
+    "gmail",
+    "email"
+  ]
 }
