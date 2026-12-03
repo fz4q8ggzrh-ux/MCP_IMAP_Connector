@@ -111,6 +111,33 @@ export class MailClient {
     });
   }
 
+  /** Logs in to IMAP and SMTP without changing anything. Used by `--check` and the setup script. */
+  async verify(): Promise<{ imap: string | null; smtp: string | null }> {
+    const result: { imap: string | null; smtp: string | null } = { imap: null, smtp: null };
+    try {
+      await this.withImap(async () => undefined);
+    } catch (err) {
+      result.imap = describeLoginError(err);
+    }
+    const transport = nodemailer.createTransport({
+      host: this.account.smtp.host,
+      port: this.account.smtp.port,
+      secure: this.account.smtp.secure,
+      requireTLS: !this.account.smtp.secure,
+      auth: { user: this.account.user, pass: this.account.password },
+      tls: { rejectUnauthorized: this.account.tlsRejectUnauthorized },
+      connectionTimeout: 15_000,
+    });
+    try {
+      await transport.verify();
+    } catch (err) {
+      result.smtp = describeLoginError(err);
+    } finally {
+      transport.close();
+    }
+    return result;
+  }
+
   async listFolders() {
     return this.withImap(async (client) => {
       const folders: ListResponse[] = await client.list({ statusQuery: { messages: true, unseen: true } });
@@ -347,6 +374,17 @@ export class MailClient {
   private assertWritable() {
     if (this.account.readOnly) throw new Error(`Account "${this.name}" is read-only`);
   }
+}
+
+function describeLoginError(err: unknown): string {
+  const e = err as { message?: string; code?: string; authenticationFailed?: boolean; responseText?: string; response?: string };
+  if (e.authenticationFailed || e.code === "EAUTH" || /auth|credential|password|login/i.test(`${e.responseText ?? ""} ${e.response ?? ""}`)) {
+    return "authentication failed (wrong address or app password)";
+  }
+  if (["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ETIMEDOUT", "ECONNRESET", "ESOCKET", "ETIMEOUT", "EDNS", "ECONNECTION"].includes(e.code ?? "")) {
+    return `cannot reach the server (${e.code})`;
+  }
+  return e.responseText || e.response || e.message || String(err);
 }
 
 function listOf(v: unknown): string[] {

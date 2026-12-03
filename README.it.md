@@ -50,7 +50,35 @@ risolti tramite le cartelle speciali IMAP (SPECIAL-USE):
 - **Etichette Gmail:** via IMAP le etichette appaiono come cartelle; per cercarle usa
   `gmailQuery: "label:nome"`.
 
-## Installazione
+## Configurazione rapida (consigliata)
+
+Esegui questo comando nel Terminale del Mac:
+
+```sh
+bash <(curl -fsSL https://raw.githubusercontent.com/fz4q8ggzrh-ux/MCP_IMAP_Connector/main/setup.sh)
+```
+
+Lo script ti guida passo per passo:
+
+1. controlla che ci sia Node.js 20 o successivo e, se manca, propone di installarlo con Homebrew;
+2. scarica e compila il server in `~/mail-mcp`;
+3. chiede gli indirizzi iCloud e Gmail, apre la pagina dove creare la password per le app
+   e **prova l'accesso prima di salvare qualsiasi cosa**. Se la password è sbagliata ti
+   dice perché e ti fa riprovare. Per iCloud prova da solo anche il nome utente IMAP corto;
+4. salva le password nel Portachiavi di macOS;
+5. chiede se Claude può inviare email o solo leggerle, ed eventualmente a quali
+   destinatari può scrivere;
+6. scrive `~/.config/mail-mcp/config.json` e aggiunge il connettore a Claude Desktop e a
+   Claude Code.
+
+Puoi rilanciarlo quando vuoi per cambiare account o password: riusa quelle già salvate
+nel Portachiavi. Per verificare in qualsiasi momento la configurazione salvata:
+
+```sh
+node ~/mail-mcp/dist/index.js --check
+```
+
+## Configurazione manuale
 
 Serve Node.js 20 o successivo (`brew install node`).
 

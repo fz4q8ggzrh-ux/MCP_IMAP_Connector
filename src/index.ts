@@ -14,6 +14,22 @@ try {
 }
 
 const clients = new Map(config.accounts.map((a) => [a.name, new MailClient(a, config.downloadDir)]));
+
+// `mail-mcp --check`: try to log in to every account, print one line each, exit 0 only if all work.
+if (process.argv.includes("--check")) {
+  let allOk = true;
+  for (const c of clients.values()) {
+    const { imap, smtp } = await c.verify();
+    const ok = !imap && !smtp;
+    allOk &&= ok;
+    console.log(
+      ok
+        ? `OK    ${c.name} (${c.account.user})`
+        : `FAIL  ${c.name} (${c.account.user})${imap ? ` IMAP: ${imap}.` : ""}${smtp ? ` SMTP: ${smtp}.` : ""}`,
+    );
+  }
+  process.exit(allOk ? 0 : 1);
+}
 const names = [...clients.keys()];
 const multi = names.length > 1;
 const describeAccounts = config.accounts.map((a) => `"${a.name}" (${a.user}${a.readOnly ? ", read-only" : ""})`).join(", ");

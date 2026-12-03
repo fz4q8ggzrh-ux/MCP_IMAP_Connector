@@ -92,7 +92,6 @@ function list(value: string[] | string | undefined): string[] {
 }
 
 function passwordFromKeychain(service: string, account: string): string | undefined {
-  if (process.platform !== "darwin") return undefined;
   try {
     return execFileSync("security", ["find-generic-password", "-s", service, "-a", account, "-w"], {
       encoding: "utf8",

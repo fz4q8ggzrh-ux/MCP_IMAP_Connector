@@ -52,7 +52,36 @@ Gmail folder names.
 - **Gmail labels** appear as folders over IMAP. To search by label, use
   `gmailQuery: "label:name"`.
 
-## Installation
+## Quick setup (recommended)
+
+Run this in Terminal on your Mac:
+
+```sh
+bash <(curl -fsSL https://raw.githubusercontent.com/fz4q8ggzrh-ux/MCP_IMAP_Connector/main/setup.sh)
+```
+
+The script guides you step by step. It:
+
+1. checks for Node.js 20+ and offers to install it with Homebrew;
+2. downloads and builds the server in `~/mail-mcp`;
+3. asks for your iCloud and Gmail addresses, opens the page where you create the app
+   password, and **tests the login before saving anything**. If the password is wrong
+   it tells you why and lets you try again. For iCloud it also tries the short IMAP
+   username automatically;
+4. stores the passwords in the macOS Keychain;
+5. asks whether Claude may send email or only read it, and optionally which recipients
+   are allowed;
+6. writes `~/.config/mail-mcp/config.json` and adds the connector to Claude Desktop and
+   Claude Code.
+
+Run it again at any time to change accounts or passwords. It reuses the passwords
+already in the Keychain. To test the saved configuration at any time:
+
+```sh
+node ~/mail-mcp/dist/index.js --check
+```
+
+## Manual setup
 
 You need Node.js 20 or later (`brew install node`).
 
