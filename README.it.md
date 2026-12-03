@@ -55,7 +55,7 @@ risolti tramite le cartelle speciali IMAP (SPECIAL-USE):
 Serve Node.js 20 o successivo (`brew install node`).
 
 ```sh
-git clone <url-del-repository> ~/mail-mcp
+git clone https://github.com/fz4q8ggzrh-ux/MCP_IMAP_Connector.git ~/mail-mcp
 cd ~/mail-mcp
 npm install
 npm run build

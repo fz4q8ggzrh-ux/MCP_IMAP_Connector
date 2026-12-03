@@ -39,5 +39,9 @@
     "icloud",
     "gmail",
     "email"
-  ]
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fz4q8ggzrh-ux/MCP_IMAP_Connector.git"
+  }
 }

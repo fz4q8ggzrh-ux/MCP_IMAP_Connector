@@ -57,7 +57,7 @@ Gmail folder names.
 You need Node.js 20 or later (`brew install node`).
 
 ```sh
-git clone https://github.com/<owner>/<repo>.git ~/mail-mcp
+git clone https://github.com/fz4q8ggzrh-ux/MCP_IMAP_Connector.git ~/mail-mcp
 cd ~/mail-mcp
 npm install
 npm run build
