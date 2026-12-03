@@ -55,6 +55,7 @@ async function resetAndSeed(acc, message) {
   const c = imap(acc);
   await c.connect();
   for (const f of await c.list()) {
+    if (f.flags.has("\\Noselect")) continue; // e.g. the "[Gmail]" parent folder
     await c.mailboxOpen(f.path);
     await c.messageDelete("1:*").catch(() => {});
   }
@@ -131,6 +132,8 @@ test("search without account covers both inboxes", { skip }, async () => {
   ]);
   const folders = await call("list_folders");
   assert.ok(folders[1].folders.some((f) => f.path === "[Gmail]/All Mail" && f.specialUse === "\\All"));
+  // Real Gmail lists a non-selectable "[Gmail]" parent; it must not break the listing.
+  assert.ok(folders[1].folders.some((f) => f.path === "[Gmail]"), "the [Gmail] parent folder is listed");
 });
 
 test("actions on one message require an account", { skip }, async () => {
