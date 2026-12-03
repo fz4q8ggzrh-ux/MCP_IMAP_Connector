@@ -92,8 +92,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2>/dev/null && pwd || true)
 if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/package.json" ] && grep -q '"name": "mail-mcp"' "$SCRIPT_DIR/package.json"; then
   APP_DIR="$SCRIPT_DIR"
 else
-  ask "$(t "Install folder" "Cartella di installazione")" "$HOME/mail-mcp"
-  APP_DIR="${REPLY/#\~/$HOME}"
+  say "$(t "Press Enter to install in the suggested folder, or type another full path." "Premi Invio per installare nella cartella proposta, oppure scrivi un altro percorso completo.")"
+  while :; do
+    ask "$(t "Install folder" "Cartella di installazione")" "$HOME/mail-mcp"
+    case "$(printf '%s' "$REPLY" | tr '[:upper:]' '[:lower:]')" in
+      y|yes|s|si|sì|ok|n|no) warn "$(t "That is an answer, not a folder. Press Enter to accept the suggestion." "Questa è una risposta, non una cartella. Premi Invio per accettare quella proposta.")"; continue ;;
+    esac
+    APP_DIR="${REPLY/#\~/$HOME}"
+    # Always store an absolute path: Claude Desktop does not start servers from this folder.
+    case "$APP_DIR" in /*) ;; *) APP_DIR="$PWD/$APP_DIR" ;; esac
+    break
+  done
   if [ -d "$APP_DIR/.git" ]; then
     git -C "$APP_DIR" pull --ff-only --quiet || warn "$(t "Could not update the existing copy; using it as is." "Non riesco ad aggiornare la copia esistente; uso quella.")"
   elif [ -e "$APP_DIR" ] && [ -n "$(ls -A "$APP_DIR" 2>/dev/null)" ]; then
